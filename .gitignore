@@ -1,0 +1,17 @@
+
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# PyCharm settings
+.idea/
+
+# SQLite database (keeps personal records private)
+*.db
+
+# Backup files
+Backup/
