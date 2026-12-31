@@ -6,12 +6,23 @@ venv/
 # Python cache files
 __pycache__/
 *.pyc
+*.pyo
 
 # PyCharm settings
 .idea/
 
-# SQLite database (keeps personal records private)
+# SQLite database files
 *.db
+*.sqlite
+*.sqlite3
 
 # Backup files
 Backup/
+backups/
+*_old.py
+*.bak
+
+# Security and deployment secrets
+.streamlit/secrets.toml
+.env
+.env.*

@@ -1,6 +1,12 @@
 
+import streamlit as st
+import hashlib
+import secrets
+import hmac
+
 from database import (
-    create_tables,
+    register_user,
+    get_user_by_email,
     save_student,
     view_students,
     save_progress,
@@ -9,367 +15,660 @@ from database import (
 )
 
 
-# ==================================
-# AI STUDY PLANNER
-# ==================================
+# ==========================================
+# PAGE CONFIGURATION
+# ==========================================
+
+st.set_page_config(
+    page_title="AI Study Planner",
+    page_icon="📚",
+    layout="wide"
+)
 
 
-# 1. Add Student
-def add_student():
-    print("\n--- Add Student Details ---")
+# ==========================================
+# PASSWORD SECURITY
+# ==========================================
 
-    name = input("Enter student name: ").strip()
-    course = input("Enter course: ").strip()
+def hash_password(password):
+    salt = secrets.token_bytes(16)
 
-    if not name or not course:
-        print("Name and course cannot be empty!")
-        return
-
-    save_student(name, course)
-    print("Student details saved successfully!")
-
-
-# 2. View Students
-def display_students():
-    print("\n--- Student Details ---")
-
-    students = view_students()
-
-    if not students:
-        print("No student records found.")
-        return
-
-    for student in students:
-        print(student)
-
-
-# 3. Add Study Progress
-def add_progress():
-    print("\n--- Add Study Progress ---")
-
-    students = view_students()
-
-    if not students:
-        print("Please add a student first.")
-        return
-
-    for student in students:
-        print(student)
-
-    try:
-        student_id = int(input("Enter student ID: "))
-    except ValueError:
-        print("Enter a valid student ID.")
-        return
-
-    if not any(student[0] == student_id for student in students):
-        print("Student ID not found.")
-        return
-
-    subject = input("Enter subject: ").strip()
-    topic = input("Enter topic: ").strip()
-    status = input("Enter status (Completed/Pending): ").strip()
-
-    if not subject or not topic:
-        print("Subject and topic cannot be empty!")
-        return
-
-    if status.lower() not in ("completed", "pending"):
-        print("Status must be Completed or Pending.")
-        return
-
-    save_progress(
-        student_id,
-        subject,
-        topic,
-        status.capitalize()
+    hashed = hashlib.scrypt(
+        password.encode(),
+        salt=salt,
+        n=2**14,
+        r=8,
+        p=1
     )
 
-    print("Study progress saved successfully!")
+    return salt.hex() + "$" + hashed.hex()
 
 
-# 4. View Study Progress
-def display_progress():
-    print("\n--- View Study Progress ---")
-
+def verify_password(password, stored_hash):
     try:
-        student_id = int(input("Enter student ID: "))
-    except ValueError:
-        print("Enter a valid student ID.")
-        return
+        salt_hex, hash_hex = stored_hash.split("$")
 
-    progress = view_progress(student_id)
+        salt = bytes.fromhex(salt_hex)
+        expected_hash = bytes.fromhex(hash_hex)
 
-    if not progress:
-        print("No progress records found.")
-        return
-
-    print("\nID | Subject | Topic | Status")
-
-    for record in progress:
-        print(record)
-
-
-# 5. Generate Study Plan
-def generate_study_plan():
-    print("\n--- Generate Study Plan ---")
-
-    subjects = input(
-        "Enter your subjects separated by commas: "
-    ).split(",")
-
-    subjects = [
-        subject.strip()
-        for subject in subjects
-        if subject.strip()
-    ]
-
-    if not subjects:
-        print("Please enter at least one subject.")
-        return
-
-    try:
-        hours = float(input("How many hours can you study daily? "))
-        confidence = int(input("Rate your confidence (1-5): "))
-    except ValueError:
-        print("Please enter valid numbers.")
-        return
-
-    if hours <= 0 or not 1 <= confidence <= 5:
-        print("Enter positive study hours and confidence from 1 to 5.")
-        return
-
-    print("\n===== YOUR PERSONAL STUDY PLAN =====")
-
-    available_minutes = int(hours * 60)
-    break_minutes = 5 * max(0, available_minutes // 30 - 1)
-    study_minutes = max(0, available_minutes - break_minutes)
-
-    subject_minutes = study_minutes // len(subjects)
-
-    for subject in subjects:
-        print(f"\nSubject: {subject}")
-        print(f"Suggested study time: {subject_minutes} minutes")
-
-        if confidence <= 2:
-            print("Recommendation: Focus on basics and easy questions.")
-        elif confidence <= 4:
-            print("Recommendation: Revise concepts and solve practice questions.")
-        else:
-            print("Recommendation: Try advanced problems and mock tests.")
-
-    print("\n--- Daily Timetable ---")
-
-    for index, subject in enumerate(subjects, start=1):
-        print(
-            f"Session {index}: Study {subject} "
-            f"for {subject_minutes} minutes"
+        actual_hash = hashlib.scrypt(
+            password.encode(),
+            salt=salt,
+            n=2**14,
+            r=8,
+            p=1
         )
 
-        if index < len(subjects):
-            print("Take a 5-minute break.")
+        return hmac.compare_digest(actual_hash, expected_hash)
 
-    print("\nRemember to drink water and take proper rest!")
-
-
-# 6. Smart Study Recommendations
-def recommend_next_topics():
-    print("\n--- Smart Study Recommendations ---")
-
-    try:
-        student_id = int(input("Enter student ID: "))
-    except ValueError:
-        print("Please enter a valid student ID.")
-        return
-
-    students = view_students()
-
-    if not any(student[0] == student_id for student in students):
-        print("Student ID not found.")
-        return
-
-    progress = view_progress(student_id)
-
-    if not progress:
-        print("No study progress found. Add your topics first.")
-        return
-
-    pending_topics = []
-
-    for record in progress:
-        subject = record[2]
-        topic = record[3]
-        status = record[4]
-
-        if status.strip().lower() != "completed":
-            pending_topics.append((subject, topic))
-
-    if pending_topics:
-        print("\nRecommended topics to study next:")
-
-        for subject, topic in pending_topics:
-            print(f"- {subject}: {topic}")
-
-        print("\nRecommendation: Focus on these pending topics first.")
-
-    else:
-        print("\nExcellent! All recorded topics are completed.")
+    except (ValueError, TypeError):
+        return False
 
 
-# 7. Study Progress Percentage
-def show_progress_percentage():
-    print("\n--- Study Progress Report ---")
+# ==========================================
+# SESSION MANAGEMENT
+# ==========================================
 
-    try:
-        student_id = int(input("Enter student ID: "))
-    except ValueError:
-        print("Please enter a valid student ID.")
-        return
+if "user_id" not in st.session_state:
+    st.session_state.user_id = None
 
-    students = view_students()
+if "user_email" not in st.session_state:
+    st.session_state.user_email = None
 
-    if not any(student[0] == student_id for student in students):
-        print("Student ID not found.")
-        return
 
-    progress = view_progress(student_id)
+# ==========================================
+# REGISTRATION AND LOGIN
+# ==========================================
 
-    if not progress:
-        print("No study progress found.")
-        return
+def authentication_page():
 
-    total = len(progress)
+    st.title("📚 AI Study Planner")
+    st.write("Organize your studies and track your progress.")
 
-    completed = sum(
-        1 for record in progress
-        if record[4].strip().lower() == "completed"
+    tab1, tab2 = st.tabs(["Login", "Register"])
+
+    with tab1:
+
+        st.subheader("Welcome Back")
+
+        with st.form("login_form"):
+
+            email = st.text_input("Email address")
+
+            password = st.text_input(
+                "Password",
+                type="password"
+            )
+
+            submitted = st.form_submit_button(
+                "Login",
+                use_container_width=True
+            )
+
+            if submitted:
+
+                if not email.strip() or not password:
+                    st.error("Please enter email and password.")
+
+                else:
+                    try:
+                        user = get_user_by_email(email)
+
+                        if user and verify_password(
+                            password,
+                            user["password_hash"]
+                        ):
+
+                            st.session_state.user_id = user["id"]
+                            st.session_state.user_email = user["email"]
+
+                            st.success("Login successful!")
+                            st.rerun()
+
+                        else:
+                            st.error("Invalid email or password.")
+
+                    except Exception:
+                        st.error(
+                            "Unable to log in right now. "
+                            "Please try again later."
+                        )
+
+    with tab2:
+
+        st.subheader("Create Your Account")
+
+        with st.form("register_form"):
+
+            new_email = st.text_input(
+                "Email address",
+                key="register_email"
+            )
+
+            new_password = st.text_input(
+                "Create password",
+                type="password",
+                key="register_password"
+            )
+
+            confirm_password = st.text_input(
+                "Confirm password",
+                type="password"
+            )
+
+            submitted = st.form_submit_button(
+                "Register",
+                use_container_width=True
+            )
+
+            if submitted:
+
+                if not new_email.strip() or not new_password:
+                    st.error("Please fill in all fields.")
+
+                elif (
+                    "@" not in new_email
+                    or "." not in new_email.split("@")[-1]
+                ):
+                    st.error("Enter a valid email address.")
+
+                elif len(new_password) < 8:
+                    st.error(
+                        "Password must contain at least 8 characters."
+                    )
+
+                elif new_password != confirm_password:
+                    st.error("Passwords do not match.")
+
+                else:
+                    try:
+                        password_hash = hash_password(new_password)
+
+                        user_id = register_user(
+                            new_email,
+                            password_hash
+                        )
+
+                        if user_id:
+                            st.success(
+                                "Account created! Please log in."
+                            )
+                        else:
+                            st.error(
+                                "This email is already registered."
+                            )
+
+                    except Exception:
+                        st.error(
+                            "Unable to create your account right now. "
+                            "Please try again later."
+                        )
+
+
+# ==========================================
+# MAIN APPLICATION
+# ==========================================
+
+def main_app():
+
+    user_id = st.session_state.user_id
+
+    st.title("📚 AI Study Planner")
+
+    st.sidebar.title("Navigation")
+
+    st.sidebar.write(
+        f"Logged in as: {st.session_state.user_email}"
     )
 
-    pending = total - completed
-    percentage = (completed / total) * 100
-
-    print("\n===== YOUR PROGRESS REPORT =====")
-    print("Total Topics:", total)
-    print("Completed Topics:", completed)
-    print("Pending Topics:", pending)
-    print(f"Completion Percentage: {percentage:.2f}%")
-
-
-# 8. Update Study Progress
-def update_student_progress():
-    print("\n--- Update Study Progress ---")
-
-    students = view_students()
-
-    if not students:
-        print("No student records found.")
-        return
-
-    for student in students:
-        print(student)
-
-    try:
-        student_id = int(input("Enter student ID: "))
-    except ValueError:
-        print("Enter a valid student ID.")
-        return
-
-    if not any(student[0] == student_id for student in students):
-        print("Student ID not found.")
-        return
-
-    progress = view_progress(student_id)
-
-    if not progress:
-        print("No study progress found.")
-        return
-
-    print("\nYour study topics:")
-
-    for record in progress:
-        print(record)
-
-    try:
-        progress_id = int(input("Enter progress ID to update: "))
-    except ValueError:
-        print("Enter a valid progress ID.")
-        return
-
-    if not any(record[0] == progress_id for record in progress):
-        print("Progress ID not found for this student.")
-        return
-
-    new_status = input(
-        "Enter new status (Completed/Pending): "
-    ).strip()
-
-    if new_status.lower() not in ("completed", "pending"):
-        print("Status must be Completed or Pending.")
-        return
-
-    result = update_progress_status(
-        progress_id,
-        new_status.capitalize()
+    menu = st.sidebar.selectbox(
+        "Choose a feature",
+        [
+            "Dashboard",
+            "1. Add Student",
+            "2. View Students",
+            "3. Add Study Progress",
+            "4. View Study Progress",
+            "5. Generate Study Plan",
+            "6. Smart Study Recommendations",
+            "7. Progress Percentage",
+            "8. Update Study Progress"
+        ]
     )
 
-    if result:
-        print("Study progress updated successfully!")
-    else:
-        print("Unable to update study progress.")
+    if st.sidebar.button("Logout"):
+        st.session_state.user_id = None
+        st.session_state.user_email = None
+        st.rerun()
 
+    try:
+        students = view_students(user_id)
 
-# ==================================
-# MAIN MENU
-# ==================================
+    except Exception:
+        st.error(
+            "Unable to load your student records. "
+            "Please try again."
+        )
+        return
 
-def main():
-    create_tables()
+    # --------------------------------------
+    # DASHBOARD
+    # --------------------------------------
 
-    while True:
-        print("\n========== AI STUDY PLANNER ==========")
-        print("1. Add Student")
-        print("2. View Students")
-        print("3. Add Study Progress")
-        print("4. View Study Progress")
-        print("5. Generate Study Plan")
-        print("6. Get Smart Study Recommendations")
-        print("7. View Study Progress Percentage")
-        print("8. Update Study Progress")
-        print("9. Exit")
+    if menu == "Dashboard":
 
-        choice = input("\nEnter your choice: ").strip()
+        st.header("Welcome to your Study Dashboard!")
 
-        if choice == "1":
-            add_student()
+        st.write(
+            "Manage your students, study topics and learning progress."
+        )
 
-        elif choice == "2":
-            display_students()
+        st.metric("Total Students", len(students))
 
-        elif choice == "3":
-            add_progress()
+        st.info(
+            "Choose a feature from the sidebar to get started."
+        )
 
-        elif choice == "4":
-            display_progress()
+    # --------------------------------------
+    # 1. ADD STUDENT
+    # --------------------------------------
 
-        elif choice == "5":
-            generate_study_plan()
+    elif menu == "1. Add Student":
 
-        elif choice == "6":
-            recommend_next_topics()
+        st.header("Add Student Details")
 
-        elif choice == "7":
-            show_progress_percentage()
+        with st.form("add_student_form"):
 
-        elif choice == "8":
-            update_student_progress()
+            name = st.text_input("Student Name")
+            course = st.text_input("Course")
 
-        elif choice == "9":
-            print("Thank you for using AI Study Planner!")
-            break
+            submitted = st.form_submit_button("Save Student")
+
+            if submitted:
+
+                if name.strip() and course.strip():
+
+                    save_student(
+                        user_id,
+                        name.strip(),
+                        course.strip()
+                    )
+
+                    st.success("Student added successfully!")
+
+                else:
+                    st.error(
+                        "Please enter both name and course."
+                    )
+
+    # --------------------------------------
+    # 2. VIEW STUDENTS
+    # --------------------------------------
+
+    elif menu == "2. View Students":
+
+        st.header("Student Details")
+
+        if students:
+
+            st.dataframe(
+                students,
+                use_container_width=True
+            )
 
         else:
-            print("Invalid choice! Please try again.")
+            st.info("No student records found.")
+
+    # --------------------------------------
+    # 3. ADD STUDY PROGRESS
+    # --------------------------------------
+
+    elif menu == "3. Add Study Progress":
+
+        st.header("Add Study Progress")
+
+        if not students:
+            st.info("Please add a student first.")
+
+        else:
+
+            student = st.selectbox(
+                "Select Student",
+                students,
+                format_func=lambda x: (
+                    f'{x["name"]} (ID: {x["id"]})'
+                )
+            )
+
+            with st.form("add_progress_form"):
+
+                subject = st.text_input("Subject")
+                topic = st.text_input("Topic")
+
+                status = st.selectbox(
+                    "Status",
+                    ["Pending", "Completed"]
+                )
+
+                submitted = st.form_submit_button("Save Progress")
+
+                if submitted:
+
+                    if subject.strip() and topic.strip():
+
+                        saved = save_progress(
+                            user_id,
+                            student["id"],
+                            subject.strip(),
+                            topic.strip(),
+                            status
+                        )
+
+                        if saved:
+                            st.success("Study progress saved!")
+                        else:
+                            st.error("Unable to save progress.")
+
+                    else:
+                        st.error("Enter subject and topic.")
+
+    # --------------------------------------
+    # 4. VIEW STUDY PROGRESS
+    # --------------------------------------
+
+    elif menu == "4. View Study Progress":
+
+        st.header("View Study Progress")
+
+        if not students:
+            st.info("No students available.")
+
+        else:
+
+            student = st.selectbox(
+                "Select Student",
+                students,
+                format_func=lambda x: (
+                    f'{x["name"]} (ID: {x["id"]})'
+                )
+            )
+
+            progress = view_progress(
+                user_id,
+                student["id"]
+            )
+
+            if progress:
+
+                st.dataframe(
+                    progress,
+                    use_container_width=True
+                )
+
+            else:
+                st.info("No progress records found.")
+
+    # --------------------------------------
+    # 5. GENERATE STUDY PLAN
+    # --------------------------------------
+
+    elif menu == "5. Generate Study Plan":
+
+        st.header("Generate Your Study Plan")
+
+        subjects_input = st.text_input(
+            "Enter subjects separated by commas"
+        )
+
+        hours = st.number_input(
+            "Daily study hours",
+            min_value=0.5,
+            max_value=24.0,
+            value=2.0
+        )
+
+        confidence = st.slider(
+            "Rate your confidence",
+            1,
+            5,
+            3
+        )
+
+        if st.button("Generate Plan"):
+
+            subjects = [
+                subject.strip()
+                for subject in subjects_input.split(",")
+                if subject.strip()
+            ]
+
+            if not subjects:
+                st.error("Enter at least one subject.")
+
+            else:
+
+                available_minutes = int(hours * 60)
+
+                break_minutes = (
+                    5 * max(0, available_minutes // 30 - 1)
+                )
+
+                study_minutes = max(
+                    0,
+                    available_minutes - break_minutes
+                )
+
+                subject_minutes = (
+                    study_minutes // len(subjects)
+                )
+
+                st.subheader("Your Personal Study Plan")
+
+                for subject in subjects:
+
+                    st.write(f"**Subject: {subject}**")
+
+                    st.write(
+                        f"Suggested time: {subject_minutes} minutes"
+                    )
+
+                    if confidence <= 2:
+
+                        st.write(
+                            "Recommendation: Focus on basics and easy questions."
+                        )
+
+                    elif confidence <= 4:
+
+                        st.write(
+                            "Recommendation: Revise concepts and practise questions."
+                        )
+
+                    else:
+
+                        st.write(
+                            "Recommendation: Try advanced problems and mock tests."
+                        )
+
+                st.success("Your study plan is ready!")
+
+    # --------------------------------------
+    # 6. SMART STUDY RECOMMENDATIONS
+    # --------------------------------------
+
+    elif menu == "6. Smart Study Recommendations":
+
+        st.header("Smart Study Recommendations")
+
+        if not students:
+            st.info("Please add a student first.")
+
+        else:
+
+            student = st.selectbox(
+                "Select Student",
+                students,
+                format_func=lambda x: (
+                    f'{x["name"]} (ID: {x["id"]})'
+                )
+            )
+
+            progress = view_progress(
+                user_id,
+                student["id"]
+            )
+
+            pending_topics = [
+                record for record in progress
+                if record["status"].strip().lower() != "completed"
+            ]
+
+            if pending_topics:
+
+                st.subheader("Recommended Topics")
+
+                for record in pending_topics:
+
+                    st.write(
+                        f'- {record["subject"]}: {record["topic"]}'
+                    )
+
+                st.info(
+                    "Focus on these pending topics first."
+                )
+
+            else:
+
+                st.success(
+                    "Excellent! All recorded topics are completed."
+                    if progress else
+                    "Add study topics to receive recommendations."
+                )
+
+    # --------------------------------------
+    # 7. PROGRESS PERCENTAGE
+    # --------------------------------------
+
+    elif menu == "7. Progress Percentage":
+
+        st.header("Study Progress Report")
+
+        if not students:
+            st.info("No students available.")
+
+        else:
+
+            student = st.selectbox(
+                "Select Student",
+                students,
+                format_func=lambda x: (
+                    f'{x["name"]} (ID: {x["id"]})'
+                )
+            )
+
+            progress = view_progress(
+                user_id,
+                student["id"]
+            )
+
+            if progress:
+
+                total = len(progress)
+
+                completed = sum(
+                    1 for record in progress
+                    if record["status"].strip().lower() == "completed"
+                )
+
+                pending = total - completed
+
+                percentage = completed / total * 100
+
+                col1, col2, col3 = st.columns(3)
+
+                col1.metric("Total Topics", total)
+                col2.metric("Completed", completed)
+                col3.metric("Pending", pending)
+
+                st.subheader("Completion Percentage")
+
+                st.progress(int(percentage))
+
+                st.write(
+                    f"**{percentage:.2f}% completed**"
+                )
+
+            else:
+                st.info("No study progress found.")
+
+    # --------------------------------------
+    # 8. UPDATE STUDY PROGRESS
+    # --------------------------------------
+
+    elif menu == "8. Update Study Progress":
+
+        st.header("Update Study Progress")
+
+        if not students:
+            st.info("No students available.")
+
+        else:
+
+            student = st.selectbox(
+                "Select Student",
+                students,
+                format_func=lambda x: (
+                    f'{x["name"]} (ID: {x["id"]})'
+                )
+            )
+
+            progress = view_progress(
+                user_id,
+                student["id"]
+            )
+
+            if progress:
+
+                record = st.selectbox(
+                    "Select Topic",
+                    progress,
+                    format_func=lambda x: (
+                        f'{x["topic"]} - {x["status"]} (ID: {x["id"]})'
+                    )
+                )
+
+                new_status = st.selectbox(
+                    "New Status",
+                    ["Pending", "Completed"]
+                )
+
+                if st.button("Update Progress"):
+
+                    result = update_progress_status(
+                        user_id,
+                        record["id"],
+                        new_status
+                    )
+
+                    if result:
+                        st.success(
+                            "Progress updated successfully!"
+                        )
+                        st.rerun()
+
+                    else:
+                        st.error("Unable to update progress.")
+
+            else:
+                st.info("No progress records found.")
 
 
-if __name__ == "__main__":
-    main()
+# ==========================================
+# APPLICATION ENTRY POINT
+# ==========================================
+
+if st.session_state.user_id is None:
+    authentication_page()
+
+else:
+    main_app()
